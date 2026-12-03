@@ -100,6 +100,8 @@ export class TgBot {
     return this.bot.setCommands([
       { command: 'start', description: 'Set up your job profile' },
       { command: 'jobs', description: 'Jobs matched to you' },
+      { command: 'search', description: 'Search any job: words, place, sector' },
+      { command: 'sectors', description: 'Change the other sectors you follow' },
       { command: 'tenders', description: 'Tenders for your company' },
       { command: 'balance', description: 'How many searches you have left' },
       { command: 'account', description: 'Link to your Jobify account' },

@@ -2207,7 +2207,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn sort_vocabulary_is_strict() {
         use super::FeedSort;
 

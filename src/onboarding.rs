@@ -633,7 +633,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn three_comma_separated_positions_all_contribute_keywords() {
         let keywords = match_keywords(Some("WASH Officer, Field Assistant, Data Clerk"), &[], &[]);
         for expected in ["wash", "officer", "field", "assistant", "data", "clerk"] {

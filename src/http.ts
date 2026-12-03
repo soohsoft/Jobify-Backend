@@ -307,12 +307,17 @@ export class Backend {
     location?: string;
     query?: string;
     limit?: number;
+    page?: number;
+    /** `closing` sorts by the soonest deadline; `newest` (default) by ingest time. */
+    sort?: 'newest' | 'closing';
   }): Promise<FeedPage> {
     const search = new URLSearchParams();
     if (params.kind) search.set('kind', params.kind);
     if (params.category) search.set('category', params.category);
     if (params.location) search.set('location', params.location);
     if (params.query) search.set('q', params.query);
+    if (params.page && params.page > 1) search.set('page', String(params.page));
+    if (params.sort) search.set('sort', params.sort);
     search.set('limit', String(params.limit ?? 20));
     // `GET /jobs` answers `{data: [...], meta: {total}}`, not `{data: {items}}`.
     const raw = await this.request<unknown>('GET', `/jobs?${search.toString()}`, { authenticate: false });

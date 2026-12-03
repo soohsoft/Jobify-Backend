@@ -14,6 +14,18 @@ import type { Logger } from '../log.js';
 import type { FeedJob, UserEnvelope } from '../types.js';
 import { TelegramClient, type InlineKeyboard, type TgUpdate } from './client.js';
 import { frame, jobBlock } from './format.js';
+import {
+  CITIES,
+  RESULTS_PAGE_SIZE,
+  categoryPrompt,
+  emptyText,
+  keywordPrompt,
+  locationPrompt,
+  newSearch,
+  resultsTitle,
+  sortPrompt,
+  type SearchState,
+} from './search.js';
 
 /**
  * The floor for the "other sectors" block: base (20) + picked sector (10) is 30, which is a row
@@ -112,7 +124,23 @@ export class TgBot {
   private async onMessage(chatId: number, userId: number, raw: string): Promise<void> {
     const text = raw.trim();
     if (text.startsWith('/')) {
-      await this.onCommand(chatId, userId, text.split(/\s+/)[0].slice(1).toLowerCase());
+      await this.onCommand(chatId, userId, text.split(/\s+/)[0].slice(1).toLowerCase(), text);
+      return;
+    }
+
+    // A search wizard that is waiting for typed words owns the next message: the member is
+    // answering "what are you looking for?", not starting an interview.
+    const search = this.searches.get(chatId);
+    if (search && (search.step === 'keyword' || search.step === 'location')) {
+      if (search.step === 'keyword') {
+        search.q = text.slice(0, 80);
+        search.step = 'location';
+      } else {
+        search.location = text.slice(0, 40);
+        search.step = 'category';
+      }
+      search.page = 1;
+      await this.showSearch(chatId, undefined, search);
       return;
     }
 
@@ -179,8 +207,216 @@ export class TgBot {
     }
   }
 
-  private async onCommand(chatId: number, userId: number, command: string): Promise<void> {
+  /**
+   * Advanced search state, keyed by chat: the wizard is four screens of buttons, and the
+   * member may leave it open while doing something else.
+   */
+  private searches = new Map<number, SearchState>();
+
+
+  // -------------------------------------------------------------------------
+  // Advanced search
+  // -------------------------------------------------------------------------
+
+  private async startSearch(chatId: number, userId: number, words: string): Promise<void> {
+    void userId;
+    const state = newSearch(words);
+    this.searches.set(chatId, state);
+    await this.showSearch(chatId, undefined, state);
+  }
+
+  /** The four wizard screens, rendered from the current state. */
+  private async searchScreen(
+    state: SearchState,
+  ): Promise<{ text: string; keyboard: InlineKeyboard }> {
+    if (state.step === 'keyword') return keywordPrompt(state);
+    if (state.step === 'location') return locationPrompt(state);
+    if (state.step === 'category') {
+      // The taxonomy lives in the backend so the bot and the site can never disagree on what
+      // "health" means; a failed read falls back to an empty picker rather than a crash.
+      const categories = await this.backend.categories().catch(() => []);
+      return categoryPrompt(state, categories);
+    }
+    return sortPrompt(state);
+  }
+
+  private async showSearch(
+    chatId: number,
+    messageId: number | undefined,
+    state: SearchState,
+  ): Promise<void> {
+    state.updatedAt = Date.now();
+    this.searches.set(chatId, state);
+    const screen = await this.searchScreen(state);
+    if (messageId) {
+      await this.bot.editMessage(
+        chatId,
+        messageId,
+        screen.text,
+        screen.keyboard.length > 0 ? screen.keyboard : undefined,
+      );
+    } else {
+      await this.sendStep(chatId, screen);
+    }
+  }
+
+  /** Runs the query and paints one page of results, with its own paging keyboard. */
+  private async runSearch(
+    chatId: number,
+    messageId: number | undefined,
+    state: SearchState,
+  ): Promise<void> {
+    const page = Math.max(1, state.page);
+    let list;
+    try {
+      list = await this.backend.listJobs({
+        kind: 'job',
+        query: state.q || undefined,
+        location: state.location || undefined,
+        category: state.category || undefined,
+        page,
+        limit: RESULTS_PAGE_SIZE,
+        sort: state.sort,
+      });
+    } catch (err) {
+      await this.fail(chatId, err);
+      return;
+    }
+
+    const total = list.total;
+    const pages = Math.max(1, Math.ceil(total / RESULTS_PAGE_SIZE));
+    const base = (page - 1) * RESULTS_PAGE_SIZE;
+    const body = list.items
+      .map((job, index) => jobBlock(job, base + index + 1))
+      .join('\n\n');
+
+    const text =
+      total === 0
+        ? emptyText(state)
+        : `${frame('Search', body)}\n\n${resultsTitle(state, total, page, pages)}`;
+
+    const keyboard: InlineKeyboard = [];
+    if (total > 0 && pages > 1) {
+      const nav: Array<{ text: string; callback_data: string }> = [];
+      if (page > 1) nav.push({ text: '◀', callback_data: `srch:page:${page - 1}` });
+      nav.push({ text: `${page}/${pages}`, callback_data: 'srch:noop' });
+      if (page < pages) nav.push({ text: '▶', callback_data: `srch:page:${page + 1}` });
+      keyboard.push(nav);
+    }
+    keyboard.push([
+      {
+        text: state.sort === 'closing' ? 'Newest first' : 'Closing soonest',
+        callback_data: `srch:sortx:${state.sort === 'closing' ? 'newest' : 'closing'}`,
+      },
+    ]);
+    keyboard.push([
+      { text: 'Change search', callback_data: 'srch:edit' },
+      { text: 'New search', callback_data: 'srch:new' },
+    ]);
+
+    state.step = 'sort';
+    state.updatedAt = Date.now();
+    this.searches.set(chatId, state);
+    if (messageId) {
+      await this.bot.editMessage(chatId, messageId, text, keyboard);
+    } else {
+      await this.sendStep(chatId, { text, keyboard });
+    }
+  }
+
+  private async onSearchCallback(
+    queryId: string,
+    chatId: number,
+    data: string,
+    messageId?: number,
+  ): Promise<void> {
+    const state = this.searches.get(chatId);
+    if (!state) {
+      await this.bot.answerCallback(queryId);
+      return;
+    }
+    await this.bot.answerCallback(queryId);
+
+    const action = data.slice('srch:'.length);
+    if (action === 'noop') return;
+
+    if (action === 'new') {
+      this.searches.delete(chatId);
+      await this.startSearch(chatId, chatId, '');
+      return;
+    }
+    if (action === 'edit') {
+      state.step = 'location';
+      await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action === 'back') {
+      state.step =
+        state.step === 'sort' ? 'category' : state.step === 'category' ? 'location' : 'keyword';
+      await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('key:')) {
+      const value = action.slice('key:'.length);
+      state.q = value === 'any' ? '' : value;
+      state.step = 'location';
+      state.page = 1;
+      await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('loc:')) {
+      const value = action.slice('loc:'.length);
+      state.location = value === 'any' ? '' : value;
+      state.step = 'category';
+      state.page = 1;
+      await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('catpage:')) {
+      state.categoryPage = Number(action.slice('catpage:'.length)) || 0;
+      await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('cat:')) {
+      const value = action.slice('cat:'.length);
+      state.category = value === 'any' ? '' : value;
+      state.step = 'sort';
+      state.page = 1;
+      await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('sort:')) {
+      state.sort = action.slice('sort:'.length) === 'newest' ? 'newest' : 'closing';
+      state.page = 1;
+      await this.runSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('sortx:')) {
+      state.sort = action.slice('sortx:'.length) === 'newest' ? 'newest' : 'closing';
+      state.page = 1;
+      await this.runSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('page:')) {
+      state.page = Math.max(1, Number(action.slice('page:'.length)) || 1);
+      await this.runSearch(chatId, messageId, state);
+      return;
+    }
+  }
+
+  private async onCommand(
+    chatId: number,
+    userId: number,
+    command: string,
+    raw = '',
+  ): Promise<void> {
     switch (command) {
+      case 'search': {
+        // `/search` opens the wizard; `/search driver` starts it with the words already in.
+        const words = raw.replace(/^\/\S+\s*/, '').trim();
+        await this.startSearch(chatId, userId, words);
+        return;
+      }
       case 'start':
         await this.startInterview(chatId, userId);
         return;
@@ -205,11 +441,14 @@ export class TgBot {
       case 'help':
         await this.bot.sendMessage(
           chatId,
-          '<b>Jobify</b>\n/start — set up your profile\n/jobs — jobs matched to you\n/tenders — tenders for your company\n/sectors — change the other sectors you follow\n/balance — searches left\n/account — link to your account\n/stop — stop notifications',
+          '<b>Jobify</b>\n/start — set up your profile\n/jobs — jobs matched to you\n/search — search any job by words, place, sector\n/tenders — tenders for your company\n/sectors — change the other sectors you follow\n/balance — searches left\n/account — link to your account\n/stop — stop notifications',
         );
         return;
       default:
-        await this.bot.sendMessage(chatId, 'Commands: /start, /jobs, /tenders, /balance, /account, /stop');
+        await this.bot.sendMessage(
+          chatId,
+          'Commands: /start, /jobs, /search, /tenders, /balance, /account, /stop',
+        );
     }
   }
 
@@ -280,6 +519,11 @@ export class TgBot {
   private async onCallback(queryId: string, userId: number, data: string, messageId?: number): Promise<void> {
     const chatId = userId; // private chat: the chat id IS the user id
     const session = this.sessions.get(userId);
+
+    if (data.startsWith('srch:')) {
+      await this.onSearchCallback(queryId, chatId, data, messageId);
+      return;
+    }
 
     const redraw = async (step: { text: string; keyboard: InlineKeyboard }): Promise<void> => {
       await this.bot.answerCallback(queryId);

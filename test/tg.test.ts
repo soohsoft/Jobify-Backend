@@ -24,6 +24,7 @@ interface Sent {
 function harness(options: { onboardingComplete?: boolean } = {}) {
   const calls: Sent[] = [];
   const saved: Array<Record<string, unknown>> = [];
+  const listCalls: Array<Record<string, unknown>> = [];
   const alerts: Array<{ enabled: boolean }> = [];
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     const method = String(url).split('/').pop()!;
@@ -114,6 +115,35 @@ function harness(options: { onboardingComplete?: boolean } = {}) {
     async refreshMatches() {
       return { subscribers: 0, queuedTotal: 0 };
     },
+    async categories() {
+      return [
+        { slug: 'ict', label: 'ICT', group: 'sectors' },
+        { slug: 'health', label: 'Health', group: 'sectors' },
+      ];
+    },
+    async listJobs(params: {
+      query?: string;
+      location?: string;
+      category?: string;
+      page?: number;
+      limit?: number;
+      sort?: string;
+    }) {
+      listCalls.push(params);
+      // Seven rows so a 5-per-screen search has a second page to walk to.
+      const all = Array.from({ length: 7 }, (_unused, index) => ({
+        _id: `job${index + 1}`,
+        title: `Driver ${index + 1}`,
+        organization: 'WFP',
+        location: 'Mogadishu',
+        deadline: '2026-12-05T00:00:00Z',
+        url: `https://example.org/job${index + 1}`,
+      }));
+      if (params.query === 'nothing') return { items: [], total: 0 };
+      const page = params.page ?? 1;
+      const size = params.limit ?? 20;
+      return { items: all.slice((page - 1) * size, page * size), total: all.length };
+    },
   } as never;
 
   const bot = new TelegramClient({ token: 'test-token', fetchImpl, perSecond: 100, perUserMs: 0 });
@@ -137,7 +167,7 @@ function harness(options: { onboardingComplete?: boolean } = {}) {
     callback_query: { id: 'q1', from: { id: 555, is_bot: false, first_name: 'Dayib' }, data, message: { message_id: 9, chat: { id: 555, type: 'private' }, date: 0 } },
   });
 
-  return { calls, saved, alerts, handler, message, tap };
+  return { calls, saved, alerts, listCalls, handler, message, tap };
 }
 
 function lastText(calls: Sent[]): string {
@@ -356,4 +386,75 @@ test('an expired button tells the member to restart instead of silently doing no
   await handler.handle(tap('onb:lvl:bachelor'));
   assert.match(lastText(calls), /expired/i);
   assert.match(lastText(calls), /\/start/);
+});
+
+
+test('/search opens the wizard on the keyword step and lets the member skip it', async () => {
+  const { calls, handler, message } = harness();
+  await handler.handle(message('/search'));
+  assert.match(lastText(calls), /Search jobs — step 1 of 4/);
+  assert.ok(flat(lastKeyboard(calls)).includes('srch:key:any'), 'the skip button is offered');
+});
+
+test('/search with words starts at the place step with the words already in', async () => {
+  const { calls, handler, message } = harness();
+  await handler.handle(message('/search driver'));
+  assert.match(lastText(calls), /step 2 of 4/);
+  assert.match(lastText(calls), /Searching “driver”/);
+  assert.ok(flat(lastKeyboard(calls)).includes('srch:loc:Mogadishu'));
+});
+
+test('the wizard walks words, place, sector and order, then searches', async () => {
+  const { calls, listCalls, handler, message, tap } = harness();
+  await handler.handle(message('/search'));
+  // Typed answer for step 1 — the wizard owns the next message.
+  await handler.handle(message('driver'));
+  assert.match(lastText(calls), /step 2 of 4/);
+  await handler.handle(tap('srch:loc:Mogadishu'));
+  assert.match(lastText(calls), /step 3 of 4/);
+  await handler.handle(tap('srch:cat:ict'));
+  assert.match(lastText(calls), /step 4 of 4/);
+  await handler.handle(tap('srch:sort:newest'));
+
+  const sent = listCalls[listCalls.length - 1];
+  assert.equal(sent.query, 'driver');
+  assert.equal(sent.location, 'Mogadishu');
+  assert.equal(sent.category, 'ict');
+  assert.equal(sent.sort, 'newest');
+  assert.equal(sent.kind, 'job');
+
+  const text = lastText(calls);
+  assert.match(text, /7 found · page 1 of 2/, 'the header says how many and where we are');
+  assert.match(text, /Driver 1/, 'the first row is rendered');
+  assert.ok(
+    flat(lastKeyboard(calls)).includes('srch:page:2'),
+    'a second page is reachable from the keyboard',
+  );
+});
+
+test('paging keeps the query and moves to the next screen of results', async () => {
+  const { calls, listCalls, handler, message, tap } = harness();
+  await handler.handle(message('/search'));
+  await handler.handle(message('driver'));
+  await handler.handle(tap('srch:loc:any'));
+  await handler.handle(tap('srch:cat:any'));
+  await handler.handle(tap('srch:sort:closing'));
+  await handler.handle(tap('srch:page:2'));
+
+  assert.equal(listCalls[listCalls.length - 1].page, 2);
+  assert.equal(listCalls[listCalls.length - 1].sort, 'closing');
+  assert.match(lastText(calls), /page 2 of 2/);
+  assert.match(lastText(calls), /Driver 6/, 'page two carries the sixth row');
+});
+
+test('an empty search says so and offers a way back into the wizard', async () => {
+  const { calls, handler, message, tap } = harness();
+  await handler.handle(message('/search'));
+  await handler.handle(message('nothing'));
+  await handler.handle(tap('srch:loc:any'));
+  await handler.handle(tap('srch:cat:any'));
+  await handler.handle(tap('srch:sort:closing'));
+
+  assert.match(lastText(calls), /Nothing matched “nothing”/);
+  assert.ok(flat(lastKeyboard(calls)).includes('srch:edit'), 'change search stays reachable');
 });

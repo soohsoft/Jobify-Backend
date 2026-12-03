@@ -84,6 +84,27 @@ pub(crate) enum FeedScope {
     Both,
 }
 
+/// Ordering for the public feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FeedSort {
+    Newest,
+    Closing,
+}
+
+impl FeedSort {
+    /// The `?sort=` vocabulary. Absent/blank means newest; anything else is a 400, because a
+    /// typo must not silently decide the order a member reads their results in.
+    pub(crate) fn parse(raw: Option<&str>) -> Result<Self, AppError> {
+        match raw.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            None | Some("") | Some("newest") | Some("new") => Ok(Self::Newest),
+            Some("closing") | Some("closing_soon") | Some("deadline") => Ok(Self::Closing),
+            Some(other) => Err(AppError::BadRequest(format!(
+                "sort must be \"newest\" or \"closing\" — got '{other}'"
+            ))),
+        }
+    }
+}
+
 impl FeedScope {
     /// The `?kind=` vocabulary. Absent, blank, `both` and `all` mean both collections;
     /// anything that is not a job or a tender spelling is a 400, because a typo must not
@@ -433,6 +454,11 @@ pub struct JobsQuery {
     page: u64,
     #[serde(default = "default_limit")]
     limit: u64,
+    /// `newest` (the default) or `closing` — soonest deadline first, rows with no closing
+    /// date last. Advanced search needs the second: a member asking for "anything in health
+    /// in Mogadishu" wants what closes first, not what was scraped last.
+    #[serde(default)]
+    sort: Option<String>,
 }
 
 fn default_page() -> u64 {
@@ -567,12 +593,28 @@ async fn list(
         }
     }
 
+    let sort = FeedSort::parse(query.sort.as_deref())?;
     let (mut rows, duplicates_removed) = dedupe_rows(rows);
-    rows.sort_by(|a, b| {
-        b.1.created_at
-            .cmp(&a.1.created_at)
-            .then_with(|| b.1.id.cmp(&a.1.id))
-    });
+    match sort {
+        FeedSort::Newest => rows.sort_by(|a, b| {
+            b.1.created_at
+                .cmp(&a.1.created_at)
+                .then_with(|| b.1.id.cmp(&a.1.id))
+        }),
+        // A row with no closing date is not "closing soon": it sorts after every dated row
+        // instead of sorting first, which an empty string would have done.
+        FeedSort::Closing => rows.sort_by(|a, b| {
+            let left =
+                a.1.deadline
+                    .clone()
+                    .unwrap_or_else(|| "9999-12-31".to_string());
+            let right =
+                b.1.deadline
+                    .clone()
+                    .unwrap_or_else(|| "9999-12-31".to_string());
+            left.cmp(&right).then_with(|| a.1.id.cmp(&b.1.id))
+        }),
+    }
     let total = rows.len() as u64;
     let skip = ((page - 1) * limit) as usize;
     let window: Vec<(i64, JobDoc)> = rows.into_iter().skip(skip).take(limit as usize).collect();
@@ -2165,6 +2207,19 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn sort_vocabulary_is_strict() {
+        use super::FeedSort;
+
+        assert_eq!(FeedSort::parse(None).expect("default"), FeedSort::Newest);
+        assert_eq!(
+            FeedSort::parse(Some("closing")).expect("closing"),
+            FeedSort::Closing
+        );
+        assert!(FeedSort::parse(Some("oldest")).is_err(), "a typo is a 400");
+    }
+
+    #[test]
     fn a_sector_widened_row_gets_no_education_bonus() {
         use super::{MATCH_THRESHOLD_DEFAULT, score_job};
 
@@ -2705,6 +2760,7 @@ mod tests {
                 kind: None,
                 page: 1,
                 limit: 20,
+                sort: None,
             }),
         )
         .await
@@ -2792,6 +2848,7 @@ mod tests {
             kind: None,
             page: 1,
             limit: 20,
+            sort: None,
         };
 
         // No `location` param: every live row, not zero. The stored value is not a filter.
@@ -2871,6 +2928,7 @@ mod tests {
             kind: None,
             page: 1,
             limit: 20,
+            sort: None,
         };
         let ids = |body: &serde_json::Value| -> Vec<String> {
             let mut ids: Vec<String> = body["data"]
@@ -3293,6 +3351,7 @@ mod tests {
             kind: kind.map(str::to_string),
             page: 1,
             limit: 20,
+            sort: None,
         };
         let ids = |body: &serde_json::Value| -> Vec<String> {
             body["data"]

@@ -565,6 +565,9 @@ async fn list(
             doc! { "$regex": escape_regex(&category), "$options": "i" },
         );
     }
+    // The words this request searches for, kept for the ranking below: a row whose title
+    // carries them is a better answer than one that mentions them in the description.
+    let mut query_tokens: Vec<String> = Vec::new();
     if let Some(search) = query.q.or(query.search).filter(|s| !s.trim().is_empty()) {
         // A member types "wash officer mogadishu" and means all three words. A single regex on
         // the whole line only matched the verbatim phrase — which no posting contains — so
@@ -572,6 +575,7 @@ async fn list(
         // Each word of 3+ characters must now appear somewhere in the row, and the filler a
         // person writes around it ("jobs in somalia") is dropped rather than required.
         let tokens = search_tokens(&search);
+        query_tokens = tokens.clone();
         if tokens.is_empty() {
             let pattern = doc! { "$regex": escape_regex(&search), "$options": "i" };
             filter.insert(
@@ -585,7 +589,13 @@ async fn list(
         } else {
             let mut required = Vec::new();
             for token in &tokens {
-                let pattern = doc! { "$regex": escape_regex(token), "$options": "i" };
+                // Word boundaries, not bare substrings: `ict` was matching "distrICT",
+                // "vICTim" and "restrICTed" and filling the first page with rows that had
+                // nothing to do with IT.
+                let pattern = doc! {
+                    "$regex": format!("\\b{}\\b", escape_regex(token)),
+                    "$options": "i",
+                };
                 required.push(doc! {
                     "$or": vec![
                         doc! { "title": pattern.clone() },
@@ -662,6 +672,19 @@ async fn list(
 
     let sort = FeedSort::parse(query.sort.as_deref())?;
     let (mut rows, duplicates_removed) = dedupe_rows(rows);
+    // A search is read top-down, so rows whose TITLE carries the words come first and a row
+    // that only mentions them deep in the description comes after — "program manager" was
+    // leading with a Chief WASH whose description happened to contain both words.
+    if !query_tokens.is_empty() {
+        let hits = |job: &JobDoc| -> usize {
+            let title = job.title.to_lowercase().replace('&', " and ");
+            query_tokens
+                .iter()
+                .filter(|token| title.contains(token.as_str()))
+                .count()
+        };
+        rows.sort_by(|a, b| hits(&b.1).cmp(&hits(&a.1)));
+    }
     match sort {
         FeedSort::Newest => rows.sort_by(|a, b| {
             b.1.created_at

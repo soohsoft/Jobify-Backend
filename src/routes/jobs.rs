@@ -84,6 +84,52 @@ pub(crate) enum FeedScope {
     Both,
 }
 
+/// Words a member writes but no advert contains: dropped from the query so they cannot make an
+/// otherwise-good search return nothing.
+const SEARCH_STOPWORDS: &[&str] = &[
+    "the",
+    "and",
+    "for",
+    "with",
+    "any",
+    "all",
+    "job",
+    "jobs",
+    "vacancy",
+    "vacancies",
+    "in",
+    "of",
+    "at",
+    "on",
+    "or",
+    "to",
+    "a",
+    "an",
+    "work",
+    "working",
+];
+
+/// Splits a typed query into the words that must all be present. At most six, so a pasted
+/// paragraph cannot turn into six regex scans per row.
+fn search_tokens(raw: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    for word in raw.split(|c: char| c.is_whitespace() || c == ',' || c == '/' || c == ';') {
+        let cleaned = word
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        if cleaned.chars().count() < 3 || SEARCH_STOPWORDS.contains(&cleaned.as_str()) {
+            continue;
+        }
+        if !tokens.contains(&cleaned) {
+            tokens.push(cleaned);
+        }
+        if tokens.len() == 6 {
+            break;
+        }
+    }
+    tokens
+}
+
 /// Ordering for the public feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeedSort {
@@ -520,15 +566,36 @@ async fn list(
         );
     }
     if let Some(search) = query.q.or(query.search).filter(|s| !s.trim().is_empty()) {
-        let pattern = doc! { "$regex": escape_regex(&search), "$options": "i" };
-        filter.insert(
-            "$or",
-            vec![
-                doc! { "title": pattern.clone() },
-                doc! { "organization": pattern.clone() },
-                doc! { "description": pattern },
-            ],
-        );
+        // A member types "wash officer mogadishu" and means all three words. A single regex on
+        // the whole line only matched the verbatim phrase — which no posting contains — so
+        // every multi-word search came back empty and looked like the board had nothing.
+        // Each word of 3+ characters must now appear somewhere in the row, and the filler a
+        // person writes around it ("jobs in somalia") is dropped rather than required.
+        let tokens = search_tokens(&search);
+        if tokens.is_empty() {
+            let pattern = doc! { "$regex": escape_regex(&search), "$options": "i" };
+            filter.insert(
+                "$or",
+                vec![
+                    doc! { "title": pattern.clone() },
+                    doc! { "organization": pattern.clone() },
+                    doc! { "description": pattern },
+                ],
+            );
+        } else {
+            let mut required = Vec::new();
+            for token in &tokens {
+                let pattern = doc! { "$regex": escape_regex(token), "$options": "i" };
+                required.push(doc! {
+                    "$or": vec![
+                        doc! { "title": pattern.clone() },
+                        doc! { "organization": pattern.clone() },
+                        doc! { "description": pattern },
+                    ],
+                });
+            }
+            filter.insert("$and", required);
+        }
     }
 
     // `kind` now selects a COLLECTION rather than adding a clause: a document no longer
@@ -2204,6 +2271,32 @@ mod tests {
         }));
         // 20 base + 25 category + 15 + 15 title keywords.
         assert_eq!(score_job(&row, &profile), 75);
+    }
+
+    #[test]
+    fn a_typed_line_becomes_the_words_it_asks_for() {
+        use super::search_tokens;
+
+        assert_eq!(
+            search_tokens("WASH officer in Mogadishu"),
+            vec![
+                "wash".to_string(),
+                "officer".to_string(),
+                "mogadishu".to_string()
+            ],
+            "filler is dropped, every real word is kept"
+        );
+        assert_eq!(search_tokens("driver"), vec!["driver".to_string()]);
+        assert!(search_tokens("a of to").is_empty(), "nothing to require");
+        assert_eq!(
+            search_tokens("driver driver Driver").len(),
+            1,
+            "repeats collapse"
+        );
+        assert_eq!(
+            search_tokens("one two three four five six seven eight").len(),
+            6
+        );
     }
 
     #[test]

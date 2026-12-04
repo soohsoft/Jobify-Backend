@@ -683,7 +683,7 @@ async fn list(
                 .filter(|token| title.contains(token.as_str()))
                 .count()
         };
-        rows.sort_by(|a, b| hits(&b.1).cmp(&hits(&a.1)));
+        rows.sort_by_key(|(_, job)| std::cmp::Reverse(hits(job)));
     }
     match sort {
         FeedSort::Newest => rows.sort_by(|a, b| {

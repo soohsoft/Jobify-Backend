@@ -596,11 +596,17 @@ async fn list(
                     "$regex": format!("\\b{}\\b", escape_regex(token)),
                     "$options": "i",
                 };
+                // The sector slug is matched loosely on purpose: a member typing "ict" or
+                // "finance" means the sector, and the stored value is `ict` /
+                // `business_and_finance`, where a word boundary never falls. Without this
+                // "ict" returned nothing at all, because no live title spells the word out.
+                let sector = doc! { "$regex": escape_regex(token), "$options": "i" };
                 required.push(doc! {
                     "$or": vec![
                         doc! { "title": pattern.clone() },
                         doc! { "organization": pattern.clone() },
                         doc! { "description": pattern },
+                        doc! { "category": sector },
                     ],
                 });
             }
@@ -676,12 +682,19 @@ async fn list(
     // that only mentions them deep in the description comes after — "program manager" was
     // leading with a Chief WASH whose description happened to contain both words.
     if !query_tokens.is_empty() {
+        // A word in the title counts double; a word that names the row's sector counts once,
+        // so "ict" leads with the ICT-sector postings instead of an alphabetical accident.
         let hits = |job: &JobDoc| -> usize {
             let title = job.title.to_lowercase().replace('&', " and ");
+            let sector = job.category.clone().unwrap_or_default().to_lowercase();
             query_tokens
                 .iter()
-                .filter(|token| title.contains(token.as_str()))
-                .count()
+                .map(|token| {
+                    let in_title = title.contains(token.as_str());
+                    let in_sector = sector.contains(token.as_str());
+                    usize::from(in_title) * 2 + usize::from(in_sector && !in_title)
+                })
+                .sum()
         };
         rows.sort_by_key(|(_, job)| std::cmp::Reverse(hits(job)));
     }

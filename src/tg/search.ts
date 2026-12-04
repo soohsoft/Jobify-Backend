@@ -49,7 +49,7 @@ export interface SearchState {
 
 export function newSearch(q = ''): SearchState {
   return {
-    step: q ? 'location' : 'keyword',
+    step: 'keyword',
     q,
     location: '',
     category: '',
@@ -70,14 +70,14 @@ function summary(state: SearchState): string {
 export function keywordPrompt(state: SearchState): { text: string; keyboard: InlineKeyboard } {
   return {
     text: [
-      'Search jobs — step 1 of 4',
+      'Search jobs',
       '',
-      'Type the words to look for: a job title, a skill or an employer.',
-      'For example: driver, accountant, WASH officer, NRC.',
+      'Type what you are looking for — one word or a few.',
+      'For example: ict · program manager · health · midwifery · doctor',
       '',
-      `Current: ${summary(state)}`,
+      'Results come back immediately; place, sector and order are one tap away if you want them.',
     ].join('\n'),
-    keyboard: [[{ text: 'Skip — any words', callback_data: 'srch:key:any' }]],
+    keyboard: [[{ text: 'Show everything live', callback_data: 'srch:key:any' }]],
   };
 }
 
@@ -95,9 +95,10 @@ export function locationPrompt(state: SearchState): { text: string; keyboard: In
   rows.push([{ text: '← Back', callback_data: 'srch:back' }]);
   return {
     text: [
-      'Search jobs — step 2 of 4',
+      'Filter — place',
       '',
       'Where should it be? Pick a city, or type any other place.',
+      'Tapping a city searches again with it applied.',
       '',
       `Current: ${summary(state)}`,
     ].join('\n'),
@@ -130,7 +131,7 @@ export function categoryPrompt(
   rows.push([{ text: '← Back', callback_data: 'srch:back' }]);
   return {
     text: [
-      'Search jobs — step 3 of 4',
+      'Filter — sector',
       '',
       'Which sector? Tap one, or keep it open.',
       '',
@@ -143,7 +144,7 @@ export function categoryPrompt(
 export function sortPrompt(state: SearchState): { text: string; keyboard: InlineKeyboard } {
   return {
     text: [
-      'Search jobs — step 4 of 4',
+      'Filter — order',
       '',
       'In what order?',
       '',

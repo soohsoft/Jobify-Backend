@@ -134,15 +134,15 @@ export class TgBot {
     // answering "what are you looking for?", not starting an interview.
     const search = this.searches.get(chatId);
     if (search && (search.step === 'keyword' || search.step === 'location')) {
+      // One line in, results out. The place/sector/order screens are an offer on the results
+      // card, not a queue the member has to walk through before seeing anything.
       if (search.step === 'keyword') {
         search.q = text.slice(0, 80);
-        search.step = 'location';
       } else {
         search.location = text.slice(0, 40);
-        search.step = 'category';
       }
       search.page = 1;
-      await this.showSearch(chatId, undefined, search);
+      await this.runSearch(chatId, undefined, search);
       return;
     }
 
@@ -224,6 +224,11 @@ export class TgBot {
     void userId;
     const state = newSearch(words);
     this.searches.set(chatId, state);
+    // `/search ict` answers at once; bare `/search` asks for the one line first.
+    if (words) {
+      await this.runSearch(chatId, undefined, state);
+      return;
+    }
     await this.showSearch(chatId, undefined, state);
   }
 
@@ -312,8 +317,12 @@ export class TgBot {
       },
     ]);
     keyboard.push([
-      { text: 'Change search', callback_data: 'srch:edit' },
+      { text: 'Place', callback_data: 'srch:filter:loc' },
+      { text: 'Sector', callback_data: 'srch:filter:cat' },
+    ]);
+    keyboard.push([
       { text: 'New search', callback_data: 'srch:new' },
+      { text: 'My Jobs', callback_data: 'srch:mine' },
     ]);
 
     state.step = 'sort';
@@ -348,30 +357,45 @@ export class TgBot {
       return;
     }
     if (action === 'edit') {
-      state.step = 'location';
+      state.step = 'keyword';
+      await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action.startsWith('filter:')) {
+      // The optional refine screens, reachable from any results card.
+      const which = action.slice('filter:'.length);
+      state.step = which === 'cat' ? 'category' : which === 'loc' ? 'location' : 'sort';
       await this.showSearch(chatId, messageId, state);
       return;
     }
     if (action === 'back') {
-      state.step =
-        state.step === 'sort' ? 'category' : state.step === 'category' ? 'location' : 'keyword';
+      // Back from an optional refine screen returns to the results it is refining; back from
+      // the first screen closes the wizard.
+      if (state.step === 'location' || state.step === 'category') {
+        await this.runSearch(chatId, messageId, state);
+        return;
+      }
+      state.step = 'keyword';
       await this.showSearch(chatId, messageId, state);
+      return;
+    }
+    if (action === 'mine') {
+      this.searches.delete(chatId);
+      await this.sendJobs(chatId, chatId, 'job');
       return;
     }
     if (action.startsWith('key:')) {
       const value = action.slice('key:'.length);
       state.q = value === 'any' ? '' : value;
-      state.step = 'location';
       state.page = 1;
-      await this.showSearch(chatId, messageId, state);
+      await this.runSearch(chatId, messageId, state);
       return;
     }
     if (action.startsWith('loc:')) {
       const value = action.slice('loc:'.length);
       state.location = value === 'any' ? '' : value;
-      state.step = 'category';
       state.page = 1;
-      await this.showSearch(chatId, messageId, state);
+      await this.runSearch(chatId, messageId, state);
       return;
     }
     if (action.startsWith('catpage:')) {
@@ -382,9 +406,8 @@ export class TgBot {
     if (action.startsWith('cat:')) {
       const value = action.slice('cat:'.length);
       state.category = value === 'any' ? '' : value;
-      state.step = 'sort';
       state.page = 1;
-      await this.showSearch(chatId, messageId, state);
+      await this.runSearch(chatId, messageId, state);
       return;
     }
     if (action.startsWith('sort:')) {

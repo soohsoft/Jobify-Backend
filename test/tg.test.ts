@@ -389,72 +389,67 @@ test('an expired button tells the member to restart instead of silently doing no
 });
 
 
-test('/search opens the wizard on the keyword step and lets the member skip it', async () => {
+test('/search asks for exactly one line and offers everything as a fallback', async () => {
   const { calls, handler, message } = harness();
   await handler.handle(message('/search'));
-  assert.match(lastText(calls), /Search jobs — step 1 of 4/);
-  assert.ok(flat(lastKeyboard(calls)).includes('srch:key:any'), 'the skip button is offered');
+  assert.match(lastText(calls), /Type what you are looking for/);
+  assert.match(lastText(calls), /Results come back immediately/);
+  assert.ok(flat(lastKeyboard(calls)).includes('srch:key:any'), 'a way to see everything is offered');
 });
 
-test('/search with words starts at the place step with the words already in', async () => {
-  const { calls, handler, message } = harness();
-  await handler.handle(message('/search driver'));
-  assert.match(lastText(calls), /step 2 of 4/);
-  assert.match(lastText(calls), /Searching “driver”/);
-  assert.ok(flat(lastKeyboard(calls)).includes('srch:loc:Mogadishu'));
-});
-
-test('the wizard walks words, place, sector and order, then searches', async () => {
-  const { calls, listCalls, handler, message, tap } = harness();
+test('one typed line goes straight to results — no wizard steps in between', async () => {
+  const { calls, listCalls, handler, message } = harness();
   await handler.handle(message('/search'));
-  // Typed answer for step 1 — the wizard owns the next message.
-  await handler.handle(message('driver'));
-  assert.match(lastText(calls), /step 2 of 4/);
-  await handler.handle(tap('srch:loc:Mogadishu'));
-  assert.match(lastText(calls), /step 3 of 4/);
-  await handler.handle(tap('srch:cat:ict'));
-  assert.match(lastText(calls), /step 4 of 4/);
-  await handler.handle(tap('srch:sort:newest'));
+  await handler.handle(message('program manager'));
 
   const sent = listCalls[listCalls.length - 1];
-  assert.equal(sent.query, 'driver');
-  assert.equal(sent.location, 'Mogadishu');
-  assert.equal(sent.category, 'ict');
-  assert.equal(sent.sort, 'newest');
+  assert.equal(sent.query, 'program manager', 'the whole line is the query');
   assert.equal(sent.kind, 'job');
-
+  assert.equal(sent.page, 1);
   const text = lastText(calls);
-  assert.match(text, /7 found · page 1 of 2/, 'the header says how many and where we are');
-  assert.match(text, /Driver 1/, 'the first row is rendered');
-  assert.ok(
-    flat(lastKeyboard(calls)).includes('srch:page:2'),
-    'a second page is reachable from the keyboard',
-  );
+  assert.match(text, /“program manager”/);
+  assert.match(text, /7 found · page 1 of 2/);
+  assert.match(text, /Driver 1/);
 });
 
-test('paging keeps the query and moves to the next screen of results', async () => {
+test('/search with words answers immediately', async () => {
+  const { calls, listCalls, handler, message } = harness();
+  await handler.handle(message('/search ict'));
+  assert.equal(listCalls[listCalls.length - 1].query, 'ict');
+  assert.match(lastText(calls), /7 found/);
+});
+
+test('place, sector and order are optional taps on the results card', async () => {
   const { calls, listCalls, handler, message, tap } = harness();
   await handler.handle(message('/search'));
   await handler.handle(message('driver'));
-  await handler.handle(tap('srch:loc:any'));
-  await handler.handle(tap('srch:cat:any'));
-  await handler.handle(tap('srch:sort:closing'));
-  await handler.handle(tap('srch:page:2'));
+  const keys = flat(lastKeyboard(calls));
+  assert.ok(keys.includes('srch:filter:loc') && keys.includes('srch:filter:cat'), 'both filters sit on the card');
 
-  assert.equal(listCalls[listCalls.length - 1].page, 2);
-  assert.equal(listCalls[listCalls.length - 1].sort, 'closing');
-  assert.match(lastText(calls), /page 2 of 2/);
-  assert.match(lastText(calls), /Driver 6/, 'page two carries the sixth row');
+  await handler.handle(tap('srch:filter:loc'));
+  assert.match(lastText(calls), /Filter — place/, 'the place screen is still reachable');
+  await handler.handle(tap('srch:loc:Mogadishu'));
+  const sent = listCalls[listCalls.length - 1];
+  assert.equal(sent.location, 'Mogadishu');
+  assert.equal(sent.query, 'driver', 'the words survive the filter');
+  assert.match(lastText(calls), /7 found/);
 });
 
-test('an empty search says so and offers a way back into the wizard', async () => {
-  const { calls, handler, message, tap } = harness();
+test('an empty search says so and offers a way back', async () => {
+  const { calls, handler, message } = harness();
   await handler.handle(message('/search'));
   await handler.handle(message('nothing'));
-  await handler.handle(tap('srch:loc:any'));
-  await handler.handle(tap('srch:cat:any'));
-  await handler.handle(tap('srch:sort:closing'));
-
   assert.match(lastText(calls), /Nothing matched “nothing”/);
-  assert.ok(flat(lastKeyboard(calls)).includes('srch:edit'), 'change search stays reachable');
+  const keys = flat(lastKeyboard(calls));
+  assert.ok(keys.includes('srch:new'), 'a fresh search stays reachable');
+});
+
+test('the toggle flips the order and re-runs the same query', async () => {
+  const { listCalls, handler, message, tap } = harness();
+  await handler.handle(message('/search'));
+  await handler.handle(message('driver'));
+  await handler.handle(tap('srch:sortx:newest'));
+  const sent = listCalls[listCalls.length - 1];
+  assert.equal(sent.sort, 'newest');
+  assert.equal(sent.query, 'driver');
 });

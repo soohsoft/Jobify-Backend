@@ -1,0 +1,16 @@
+name = "jobify-backend"
+main = "src/index.ts"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "jobify-db"
+database_id = "a0fb5162-d472-4e8d-b667-3096cc767895"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "jobify-bucket"
+
+[observability]
+enabled = true

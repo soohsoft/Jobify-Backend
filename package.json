@@ -1,0 +1,20 @@
+{
+  "name": "jobify-backend-worker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Jobify core API on Cloudflare Workers (TypeScript) — D1 storage",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "migrate:local": "wrangler d1 execute JobifyDB --local --file=migrations/0001_init.sql",
+    "migrate:remote": "wrangler d1 execute JobifyDB --remote --file=migrations/0001_init.sql",
+    "secrets": "node scripts/push-secrets.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260101.0",
+    "typescript": "^5.7.2",
+    "wrangler": "^4.177.0"
+  }
+}

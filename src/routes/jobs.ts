@@ -122,6 +122,10 @@ export function jobDoc(job: JobDoc): Record<string, any> {
   // The employer's logo/image (from the posting page) — a client displays it on the card.
   if (job.organization_image_url) out.organization_image_url = job.organization_image_url;
   if (job.image_url) out.image_url = job.image_url;
+  // ToR / job-description files attached by an employer posting.
+  if (Array.isArray(job.attachments) && job.attachments.length > 0) {
+    out.attachments = job.attachments;
+  }
   out.created_at = asString(job.created_at);
   out.updated_at = asString(job.updated_at);
   return out;

@@ -3,6 +3,8 @@
 
 export interface Env {
   DB: D1Database;
+  /** R2 bucket for employer uploads (logos, ToR documents). */
+  FILES: R2Bucket;
   CORS_ORIGIN?: string;
   JWT_SECRET?: string;
   JWT_ISSUER?: string;

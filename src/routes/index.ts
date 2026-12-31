@@ -4,6 +4,8 @@ import { routes as health } from './health';
 import { routes as categories } from './categories';
 import { routes as auth } from './auth';
 import { routes as jobs } from './jobs';
+import { routes as postings } from './postings';
+import { routes as uploads } from './uploads';
 import { routes as alerts } from './alerts';
 import { routes as notifications } from './notifications';
 import { routes as subscription } from './subscription';
@@ -16,6 +18,8 @@ export const routes: RouteDef[] = [
   ...auth,
   ...categories,
   ...jobs,
+  ...postings,
+  ...uploads,
   ...alerts,
   ...notifications,
   ...subscription,

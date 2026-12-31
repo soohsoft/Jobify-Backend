@@ -858,7 +858,18 @@ async function list(ctx: Ctx): Promise<Response> {
   //
   // Secondary sort on _id keeps pagination stable when many jobs share the same
   // created_at second (batch ingest), instead of repeating or skipping rows.
-  const options = { sort: [['created_at', -1], ['_id', -1]] as [string, 1 | -1][], limit: FEED_SCAN_CAP };
+  // "Newest" is the POSTING date, not when the row happened to be ingested: a job posted on
+  // the 21st but scraped on the 31st must not lead a feed whose dates say Dec 21. Rows
+  // with no posted_date fall back to created_at in the in-memory sort below (SQLite puts
+  // NULLs last in DESC, which is exactly the fallback bucket at the end of the window).
+  const options = {
+    sort: [
+      ['posted_date', -1],
+      ['created_at', -1],
+      ['_id', -1],
+    ] as [string, 1 | -1][],
+    limit: FEED_SCAN_CAP,
+  };
 
   // Read a bounded window from EACH selected collection, then merge and sort in memory.
   let scanned = 0;
@@ -899,7 +910,15 @@ async function list(ctx: Ctx): Promise<Response> {
     rows.sort((a, b) => hits(b[1]) - hits(a[1]));
   }
   if (sort === 'newest') {
+    // Order by posted date first (the date the card shows); rows without one sort by
+    // their ingest time, and ties fall back to created_at then id for stable paging.
+    const postedKey = (job: JobDoc): string => {
+      const posted = asString(job.posted_date);
+      return posted || asString(job.created_at).slice(0, 10);
+    };
     rows.sort((a, b) => {
+      const byPosted = cmpStr(postedKey(b[1]), postedKey(a[1]));
+      if (byPosted !== 0) return byPosted;
       const byCreated = cmpStr(asString(b[1].created_at), asString(a[1].created_at));
       if (byCreated !== 0) return byCreated;
       return cmpStr(asString(b[1]._id), asString(a[1]._id));

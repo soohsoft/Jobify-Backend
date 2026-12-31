@@ -93,11 +93,11 @@ function totalPages(total: number, limit: number): number {
  * listed none), and the `Option` fields omitted when null.
  */
 export function jobDoc(job: JobDoc): Record<string, any> {
+  // Jobify is an independent board: the originating scrape source (somalijobs / unjobs /
+  // qaranjobs), its external_id and its outbound URL are internal only — never serialised
+  // to clients. Clients see the posting itself and its full description.
   const out: Record<string, any> = {
     _id: job._id,
-    external_id: asString(job.external_id),
-    source: asString(job.source),
-    source_name: asString(job.source_name),
     title: asString(job.title),
     organization: asString(job.organization),
   };
@@ -113,11 +113,6 @@ export function jobDoc(job: JobDoc): Record<string, any> {
   out.deadline = job.deadline ?? null;
   if (job.deadline_checked_at !== null && job.deadline_checked_at !== undefined) {
     out.deadline_checked_at = job.deadline_checked_at;
-  }
-  out.url = asString(job.url);
-  if (job.image_url !== null && job.image_url !== undefined) out.image_url = job.image_url;
-  if (job.organization_image_url !== null && job.organization_image_url !== undefined) {
-    out.organization_image_url = job.organization_image_url;
   }
   if (job.category !== null && job.category !== undefined) out.category = job.category;
   if (job.employment_type !== null && job.employment_type !== undefined) {

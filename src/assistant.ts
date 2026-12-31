@@ -547,10 +547,9 @@ export async function searchJobs(state: AppState, routed: Routed): Promise<Searc
   // then the preferred source.
   const [kept] = dedupeRows(found);
   return kept.map(([, job]) => {
-    // A blank URL is no URL: the payload says `null` rather than an empty string a
-    // client would render as a dead link.
-    const rawUrl = typeof job.url === 'string' ? job.url : '';
-    const url = rawUrl.trim() === '' ? null : (job.url as string);
+    // Jobify is independent: the originating board's URL is never exposed — rows carry no
+    // link. The client renders the posting itself (full description), not a link out.
+    const url: string | null = null;
     // The row's kind is the collection it came out of, so the reply keeps the same
     // `kind` field the client has always read.
     const kind = labels.get(String(job._id)) ?? 'job';

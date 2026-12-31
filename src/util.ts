@@ -58,3 +58,21 @@ export function b64urlDecode(input: string): Uint8Array {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+
+/**
+ * URL path segment for a job: lowercase, hyphenated title, punctuation stripped.
+ * Kept short enough to stay readable; a clash is resolved by allocateJobSlug in
+ * routes/jobs.ts (base, base-2, base-3 …).
+ */
+export function slugifyTitle(title: string): string {
+  return String(title ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[’'"]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+    .replace(/-+$/g, '');
+}

@@ -6,7 +6,7 @@ import { ok, readJson, requireUser, type Ctx, type RouteDef } from '../http';
 import { categoryFromSlug } from '../categories';
 import { fromLocation } from '../country';
 import { nairobiToday, nowIso, uuidId } from '../util';
-import { jobDoc } from './jobs';
+import { allocateJobSlug, jobDoc } from './jobs';
 
 export const routes: RouteDef[] = [
   { method: 'POST', pattern: '/jobs', auth: 'protected', handler: createJob },
@@ -98,11 +98,13 @@ async function createJob(ctx: Ctx): Promise<Response> {
 
   const now = nowIso();
   const id = uuidId();
+  const slug = await allocateJobSlug(ctx.state.db.jobs, title, id);
   const doc: Record<string, any> = {
     _id: id,
     external_id: `employer:${id}`,
     source: 'employer',
     source_name: 'Jobify',
+    slug,
     title,
     organization: organization || fallbackOrg || 'Employer',
     location: location || null,

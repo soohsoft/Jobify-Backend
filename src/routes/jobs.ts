@@ -16,7 +16,7 @@ import {
   fromLocation,
   isForeignLooking,
 } from '../country';
-import { escapeRegex, nairobiDaysAgo, nairobiToday, nowIso, uuidId } from '../util';
+import { escapeRegex, nairobiDaysAgo, nairobiToday, nowIso, uuidId, slugifyTitle } from '../util';
 import { categoryFromSlug, categorySlug } from '../categories';
 
 export type { FeedScope };
@@ -98,6 +98,8 @@ export function jobDoc(job: JobDoc): Record<string, any> {
   // to clients. Clients see the posting itself and its full description.
   const out: Record<string, any> = {
     _id: job._id,
+    // The public page path: /jobs/<slug>. Falls back to the id for rows not backfilled yet.
+    slug: asString(job.slug) || job._id,
     title: asString(job.title),
     organization: asString(job.organization),
   };
@@ -944,7 +946,31 @@ async function list(ctx: Ctx): Promise<Response> {
 }
 
 // ---------------------------------------------------------------------------
-// GET /jobs/:id
+// Public page slugs (/jobs/<title-slug>)
+// ---------------------------------------------------------------------------
+
+/**
+ * A unique slug for the job's title within its collection. The base title slug is used
+ * when free; collisions get base-2, base-3 … so every posting keeps one stable URL.
+ * `selfId` lets an existing row keep its own slug when re-allocating.
+ */
+export async function allocateJobSlug(
+  collection: { findOne(filter: Record<string, any>): Promise<any> },
+  title: string,
+  selfId?: string,
+): Promise<string> {
+  const base = slugifyTitle(title) || 'job';
+  let candidate = base;
+  for (let n = 2; n < 500; n += 1) {
+    const clash = await collection.findOne({ slug: candidate });
+    if (!clash || (selfId && String(clash._id) === String(selfId))) return candidate;
+    candidate = `${base}-${n}`;
+  }
+  return `${base}-${Date.now()}`;
+}
+
+// ---------------------------------------------------------------------------
+// GET /jobs/:id — accepts the uuid OR the public slug
 // ---------------------------------------------------------------------------
 
 async function getById(ctx: Ctx): Promise<Response> {
@@ -955,7 +981,9 @@ async function getById(ctx: Ctx): Promise<Response> {
 
   let found: JobDoc | null = null;
   for (const [, collection] of feedCollections(ctx.state, scope)) {
-    const job = await collection.findOne({ _id: id });
+    // Old links carry the uuid; public links carry the title slug. Both resolve.
+    const job =
+      (await collection.findOne({ _id: id })) ?? (await collection.findOne({ slug: id }));
     if (job) {
       found = job;
       break;
@@ -1370,6 +1398,13 @@ async function ingestJobs(ctx: Ctx): Promise<Response> {
     // same in both, so re-ingesting one listing stays idempotent wherever it lives.
     const scope = canonicalKind(input.kind);
     const collection = scope === 'tender' ? state.db.tenders : state.db.jobs;
+    // A stable public slug from the title: assigned once, never regenerated on title edits
+    // (changing a link that is already shared/sitemapped is worse than a slightly stale
+    // slug). Existing rows without a slug are backfilled on their next ingest.
+    const current = await collection.findOne({ external_id: input.external_id, source: input.source });
+    if (!current?.slug) {
+      set.slug = await allocateJobSlug(collection, input.title, current ? String(current._id) : undefined);
+    }
     // A listing has exactly ONE home. Re-ingesting the same (external_id, source) with a
     // different kind would otherwise leave a copy behind in the other collection, so the
     // row is removed from the collection it no longer belongs to, in the same pass that

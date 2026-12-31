@@ -119,6 +119,9 @@ export function jobDoc(job: JobDoc): Record<string, any> {
     out.employment_type = job.employment_type;
   }
   if (job.salary !== null && job.salary !== undefined) out.salary = job.salary;
+  // The employer's logo/image (from the posting page) — a client displays it on the card.
+  if (job.organization_image_url) out.organization_image_url = job.organization_image_url;
+  if (job.image_url) out.image_url = job.image_url;
   out.created_at = asString(job.created_at);
   out.updated_at = asString(job.updated_at);
   return out;

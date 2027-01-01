@@ -3,10 +3,11 @@
 // One row per organisation: the display name, its live-job count, and a one-sentence brief
 // from the `organisations` collection (keyed by the normalised name). The /companies page
 // renders this list; the briefs are generated offline so a page load never calls the LLM.
+import { notFound } from '../error';
 import type { Ctx, RouteDef } from '../http';
 import { ok } from '../http';
 import type { JobDoc } from '../models';
-import { FEED_SCAN_CAP, feedCollections, liveJobFilter } from './jobs';
+import { FEED_SCAN_CAP, feedCollections, jobDoc, liveJobFilter } from './jobs';
 
 export interface CompanyRow {
   /** Normalised name — stable key for the organisation (also its briefs row id). */
@@ -57,6 +58,44 @@ async function list(ctx: Ctx): Promise<Response> {
   return ok(companies, { total: companies.length });
 }
 
+// GET /companies/:key — one organisation: its brief and its live jobs, newest first.
+async function detail(ctx: Ctx): Promise<Response> {
+  const { state } = ctx;
+  const key = companyKey(ctx.params.key);
+  const live = liveJobFilter();
+  const jobs: JobDoc[] = [];
+  for (const [, collection] of feedCollections(state, 'all')) {
+    const rows = await collection.find(live, { limit: FEED_SCAN_CAP });
+    for (const job of rows) {
+      if (companyKey(String(job.organization ?? '')) === key) jobs.push(job);
+    }
+  }
+  const briefRow = await state.db
+    .coll<{ brief?: string; name?: string }>('organisations')
+    .findOne({ _id: key });
+  if (jobs.length === 0 && !briefRow) throw notFound('Organisation not found');
+  const postedKey = (job: JobDoc): string => {
+    const posted = String(job.posted_date ?? '');
+    return posted || String(job.created_at ?? '').slice(0, 10);
+  };
+  jobs.sort((a, b) => {
+    const byPosted = postedKey(b).localeCompare(postedKey(a));
+    if (byPosted !== 0) return byPosted;
+    const byCreated = String(b.created_at ?? '').localeCompare(String(a.created_at ?? ''));
+    if (byCreated !== 0) return byCreated;
+    return String(b._id ?? '').localeCompare(String(a._id ?? ''));
+  });
+  const name =
+    (briefRow && typeof briefRow.name === 'string' && briefRow.name) ||
+    String(jobs[0]?.organization ?? ctx.params.key);
+  const brief = briefRow && typeof briefRow.brief === 'string' ? briefRow.brief : '';
+  return ok(
+    { company: { key, name, count: jobs.length, brief }, jobs: jobs.map(jobDoc) },
+    { total: jobs.length },
+  );
+}
+
 export const routes: RouteDef[] = [
   { method: 'GET', pattern: '/companies', auth: 'public', cache: true, handler: list },
+  { method: 'GET', pattern: '/companies/:key', auth: 'public', cache: true, handler: detail },
 ];

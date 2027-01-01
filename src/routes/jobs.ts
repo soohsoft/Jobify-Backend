@@ -936,6 +936,16 @@ async function list(ctx: Ctx): Promise<Response> {
   }
 
   const total = rows.length;
+  // Category counts over the same live, de-duplicated window: the home "Browse by category"
+  // tiles show how many jobs are open per sector without firing 41 separate requests. The
+  // counts follow the rest of the query, so an unfiltered feed (the home page) reports the
+  // whole live board.
+  const categoryCounts: Record<string, number> = {};
+  for (const [, job] of rows) {
+    const category = asString(job.category);
+    if (!category) continue;
+    categoryCounts[category] = (categoryCounts[category] ?? 0) + 1;
+  }
   const skip = (page - 1) * limit;
   const window = rows.slice(skip, skip + limit);
 
@@ -961,6 +971,8 @@ async function list(ctx: Ctx): Promise<Response> {
     // was read to do it.
     duplicatesRemoved,
     scanned,
+    // Live-job count per category slug (only categories with at least one live job).
+    categories: categoryCounts,
   });
 }
 

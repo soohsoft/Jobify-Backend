@@ -23,6 +23,17 @@ export interface CompanyRow {
   name: string;
   count: number;
   brief: string;
+  /** Employer logo URL from the job postings ('' when the board never carried one). */
+  logo: string;
+}
+
+/** The employer logo a posting carries, if any. */
+export function jobLogo(job: JobDoc): string {
+  for (const field of ['organization_image_url', 'image_url'] as const) {
+    const value = job[field];
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return '';
 }
 
 /** Case- and whitespace-insensitive identity: "Concern Worldwide" == "CONCERN  WORLDWIDE". */
@@ -35,17 +46,26 @@ export function groupCompanies(
   jobs: JobDoc[],
   briefs: Map<string, string>,
 ): CompanyRow[] {
-  const byKey = new Map<string, { name: string; count: number }>();
+  const byKey = new Map<string, { name: string; count: number; logo: string }>();
   for (const job of jobs) {
     const name = String(job.organization ?? '').trim();
     if (!name) continue;
     const key = companyKey(name);
     const row = byKey.get(key);
-    if (row) row.count += 1;
-    else byKey.set(key, { name, count: 1 });
+    const logo = jobLogo(job);
+    if (row) {
+      row.count += 1;
+      if (!row.logo && logo) row.logo = logo;
+    } else byKey.set(key, { name, count: 1, logo });
   }
   return [...byKey.entries()]
-    .map(([key, row]) => ({ key, name: row.name, count: row.count, brief: briefs.get(key) ?? '' }))
+    .map(([key, row]) => ({
+      key,
+      name: row.name,
+      count: row.count,
+      brief: briefs.get(key) ?? '',
+      logo: row.logo,
+    }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
@@ -109,8 +129,9 @@ async function detail(ctx: Ctx): Promise<Response> {
     (briefRow && typeof briefRow.name === 'string' && briefRow.name) ||
     String(jobs[0]?.organization ?? ctx.params.key);
   const brief = briefRow && typeof briefRow.brief === 'string' ? briefRow.brief : '';
+  const logo = jobs.map(jobLogo).find((url) => url !== '') ?? '';
   return ok(
-    { company: { key, name, count: jobs.length, brief }, jobs: jobs.map(jobDoc) },
+    { company: { key, name, count: jobs.length, brief, logo }, jobs: jobs.map(jobDoc) },
     { total: jobs.length },
   );
 }

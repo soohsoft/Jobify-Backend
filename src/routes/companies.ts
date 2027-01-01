@@ -7,7 +7,15 @@ import { notFound } from '../error';
 import type { Ctx, RouteDef } from '../http';
 import { ok } from '../http';
 import type { JobDoc } from '../models';
-import { FEED_SCAN_CAP, dedupeRows, feedCollections, jobDoc, liveJobFilter } from './jobs';
+import {
+  FEED_SCAN_CAP,
+  countryAccepts,
+  dedupeRows,
+  feedCollections,
+  jobDoc,
+  liveJobFilter,
+  resolveCountry,
+} from './jobs';
 
 export interface CompanyRow {
   /** Normalised name — stable key for the organisation (also its briefs row id). */
@@ -44,10 +52,14 @@ export function groupCompanies(
 async function list(ctx: Ctx): Promise<Response> {
   const { state } = ctx;
   const live = liveJobFilter();
+  const country = resolveCountry(null, null);
   const jobs: JobDoc[] = [];
   for (const [, collection] of feedCollections(state, 'all')) {
     const rows = await collection.find(live, { limit: FEED_SCAN_CAP });
-    for (const job of rows) jobs.push(job);
+    for (const job of rows) {
+      if (!countryAccepts(job, country)) continue;
+      jobs.push(job);
+    }
   }
   // Collapse the same vacancy posted by two boards, exactly like the feed does, so the
   // counts here add up to the feed's total.
@@ -66,10 +78,14 @@ async function detail(ctx: Ctx): Promise<Response> {
   const { state } = ctx;
   const key = companyKey(ctx.params.key);
   const live = liveJobFilter();
+  const country = resolveCountry(null, null);
   const liveJobs: JobDoc[] = [];
   for (const [, collection] of feedCollections(state, 'all')) {
     const rows = await collection.find(live, { limit: FEED_SCAN_CAP });
-    for (const job of rows) liveJobs.push(job);
+    for (const job of rows) {
+      if (!countryAccepts(job, country)) continue;
+      liveJobs.push(job);
+    }
   }
   // Same dedupe as the feed: the same vacancy posted by two boards is one listing.
   const unique = dedupeRows(liveJobs.map((job) => [0, job] as [number, JobDoc]))[0].map(([, job]) => job);

@@ -2,6 +2,7 @@
 import type { RouteDef } from '../http';
 import { routes as health } from './health';
 import { routes as categories } from './categories';
+import { routes as companies } from './companies';
 import { routes as auth } from './auth';
 import { routes as jobs } from './jobs';
 import { routes as postings } from './postings';
@@ -17,6 +18,7 @@ export const routes: RouteDef[] = [
   ...health,
   ...auth,
   ...categories,
+  ...companies,
   ...jobs,
   ...postings,
   ...uploads,

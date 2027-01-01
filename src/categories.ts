@@ -75,38 +75,64 @@ export type Category =
   | 'livelihoods_and_resilience'
   | 'food_security'
   | 'shelter_and_non_food_items'
-  | 'wash';
+  | 'wash'
+  | 'management_and_leadership'
+  | 'technical_affairs'
+  | 'programme_affairs'
+  | 'project_management'
+  | 'communication_and_advocacy'
+  | 'human_resources_and_administration'
+  | 'monitoring_and_evaluation'
+  | 'planning_and_coordination'
+  | 'policy_affairs'
+  | 'assistant'
+  | 'cleaner_and_cooker'
+  | 'consultancies'
+  | 'data_clerk_and_enumerators';
 
 /** Every category, in display order (`Category::ALL`). */
 export const CATEGORY_ALL: readonly Category[] = [
   'health',
-  'education',
+  'wash',
+  'management_and_leadership',
+  'technical_affairs',
   'business_and_finance',
+  'peacebuilding_and_security',
+  'legal_and_regulatory_services',
+  'programme_affairs',
+  'project_management',
+  'communication_and_advocacy',
+  'engineering_and_construction',
+  'human_resources_and_administration',
   'ict',
-  'energy_electrical_and_solar',
+  'monitoring_and_evaluation',
+  'planning_and_coordination',
+  'policy_affairs',
+  'protection',
+  'assistant',
+  'cleaner_and_cooker',
+  'consultancies',
+  'data_clerk_and_enumerators',
+  'gender_equality_and_social_inclusion',
+  'education',
   'agriculture',
   'fishery',
   'livestock',
-  'engineering_and_construction',
+  'energy_electrical_and_solar',
   'logistics_and_supply_chain',
   'telecommunications_and_media',
-  'legal_and_regulatory_services',
   'environment_and_climate',
   'manufacturing_and_production',
   'hospitality_and_tourism',
   'human_rights_and_advocacy',
   'humanitarian_aid_and_emergency_relief',
-  'peacebuilding_and_security',
-  'gender_equality_and_social_inclusion',
   'youth_and_child_development',
   'migration_refugees_and_displaced',
   'arts_culture_and_heritage',
   'governance_democracy_and_civic_participation',
-  'protection',
   'livelihoods_and_resilience',
   'food_security',
   'shelter_and_non_food_items',
-  'wash',
 ];
 
 const CATEGORY_LABELS: Record<Category, string> = {
@@ -138,6 +164,19 @@ const CATEGORY_LABELS: Record<Category, string> = {
   food_security: 'Food Security',
   shelter_and_non_food_items: 'Shelter & Non-Food Items (NFIs)',
   wash: 'WASH (Water, Sanitation & Hygiene)',
+  management_and_leadership: 'Management & Leadership',
+  technical_affairs: 'Technical Affairs',
+  programme_affairs: 'Programme Affairs',
+  project_management: 'Project Management',
+  communication_and_advocacy: 'Communication & Advocacy',
+  human_resources_and_administration: 'Human Resources & Administration',
+  monitoring_and_evaluation: 'Monitoring & Evaluation',
+  planning_and_coordination: 'Planning & Coordination',
+  policy_affairs: 'Policy Affairs',
+  assistant: 'Assistant',
+  cleaner_and_cooker: 'Cleaner / Cooker',
+  consultancies: 'Consultancies',
+  data_clerk_and_enumerators: 'Data Clerks, Collection & Enumerators',
 };
 
 /** `Category::slug` — the machine slug (already the value itself). */
